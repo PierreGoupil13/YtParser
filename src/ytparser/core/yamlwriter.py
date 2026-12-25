@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
 
 from yaml import safe_dump, safe_load
@@ -5,12 +6,25 @@ from yaml import safe_dump, safe_load
 from ytparser.core.models import Track, Tracklist
 
 
-def to_yaml(tracks: Tracklist) -> str:
+def to_yaml(tracks: Tracklist, comments: Mapping[int, str] | None = None) -> str:
+    """Dump the tracklist; comments maps a track number to a note put after its start time."""
     data = tracks.asdict()
     for track in data["tracks"]:
         track["start"] = convertSecToTime(track["start"])
         track["end"] = convertSecToTime(track["end"])
-    return safe_dump(data, allow_unicode=True, sort_keys=False)
+    text = safe_dump(data, allow_unicode=True, sort_keys=False)
+    return _add_start_comments(text, comments) if comments else text
+
+
+def _add_start_comments(text: str, comments: Mapping[int, str]) -> str:
+    lines = text.splitlines()
+    number = None
+    for index, line in enumerate(lines):
+        if line.startswith("- number:"):
+            number = int(line.partition(":")[2])
+        elif line.startswith("  start:") and number in comments:
+            lines[index] = f"{line}  # {comments[number]}"
+    return "\n".join(lines) + "\n"
 
 
 def from_yaml(tracks: str) -> Tracklist:

@@ -27,7 +27,7 @@ from ytparser.core.loudness import rms_dbfs
 from ytparser.core.models import Tracklist
 from ytparser.core.plan import build_tracklist, build_tracklist_from_cut_points
 from ytparser.core.profiles import OutputProfile, get_profile
-from ytparser.core.refine import Refinement, refine_tracklist
+from ytparser.core.refine import DEFAULT_RADIUS, Refinement, refine_tracklist
 from ytparser.core.silence import cut_points, detect_silences
 from ytparser.core.sources import NoTimestampsError, SourceSelection, select_source
 from ytparser.core.spectralchange import find_candidates, spectral_change
@@ -141,6 +141,15 @@ def plan(
             help="Cut inside the silence: 1 = arrival of the next track, 0 = end of the previous.",
         ),
     ] = 1.0,
+    refine_radius: Annotated[
+        float,
+        typer.Option(
+            "--refine-radius",
+            min=0.5,
+            help="With --refine, search a transition at most this many seconds from each "
+            "timestamp (small when the timestamps are already good).",
+        ),
+    ] = DEFAULT_RADIUS,
     refine_spectral: Annotated[
         bool,
         typer.Option(
@@ -165,6 +174,7 @@ def plan(
     try:
         typer.echo("Fetching video metadata (no download)...")
         info = fetch_video_info(url)
+        comments: dict[int, str] = {}
         try:
             selection = select_source(info, None if comment is None else comment - 1)
         except NoTimestampsError:
@@ -177,9 +187,10 @@ def plan(
             if refine:
                 save_tracklist(original, tracklist)
                 tracklist, refinements = _refine_tracklist(
-                    url, tracklist, refine_position, refine_spectral
+                    url, tracklist, refine_position, refine_radius, refine_spectral
                 )
-        save_tracklist(output, tracklist)
+                comments = {r.track: r.review_reason for r in refinements if r.review_reason}
+        save_tracklist(output, tracklist, comments)
     except (VideoFetchError, AudioDownloadError, OSError, ValueError) as error:
         _fail(str(error))
     except subprocess.CalledProcessError as error:
@@ -192,6 +203,8 @@ def plan(
     typer.echo(f"{len(tracklist.tracks)} tracks from {source} written to {output}")
     if refine and selection is not None:
         _echo_refinements(refinements)
+        if comments:
+            typer.echo(f"{len(comments)} boundaries marked 'to check by ear' in {output}")
         typer.echo(f"Original timestamps kept in {original}")
 
 
@@ -329,7 +342,7 @@ def _tracklist_from_silence(url: str, duration: float, artist: str | None) -> Tr
 
 
 def _refine_tracklist(
-    url: str, tracklist: Tracklist, position: float, spectral: bool
+    url: str, tracklist: Tracklist, position: float, radius: float, spectral: bool
 ) -> tuple[Tracklist, list[Refinement]]:
     """Download the audio and move each boundary onto the nearest transition."""
     typer.echo("Downloading the audio to refine the timestamps...")
@@ -337,7 +350,9 @@ def _refine_tracklist(
         audio = download_audio(url, OutputFormat.M4A, Path(temp))
         signal = load_signal(audio)
     candidates = find_candidates(spectral_change(stft(signal, hop=512))) if spectral else []
-    return refine_tracklist(tracklist, rms_dbfs(signal), candidates, position=position)
+    return refine_tracklist(
+        tracklist, rms_dbfs(signal), candidates, radius=radius, position=position
+    )
 
 
 def _echo_refinements(refinements: list[Refinement]) -> None:

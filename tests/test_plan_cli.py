@@ -168,6 +168,36 @@ def test_plan_refine_moves_timestamps_and_keeps_the_original(
     assert "track 2: 56.0s ->" in result.output
 
 
+def test_plan_refine_radius_ignores_a_silence_farther_than_the_radius(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refine_setup(tmp_path, monkeypatch)
+    output = tmp_path / "tracklist.yaml"
+
+    result = runner.invoke(
+        cli.app, ["plan", "URL", "-o", str(output), "--refine", "--refine-radius", "3"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert load_tracklist(output).tracks[1].start == 56.0
+    assert "track 2: 56.0s -> 56.0s (+0.0s, unchanged)" in result.output
+
+
+def test_plan_refine_marks_every_moved_boundary_in_the_yaml(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refine_setup(tmp_path, monkeypatch)
+    output = tmp_path / "tracklist.yaml"
+
+    result = runner.invoke(cli.app, ["plan", "URL", "-o", str(output), "--refine"])
+
+    assert result.exit_code == 0, result.output
+    marked = [line for line in output.read_text(encoding="utf-8").splitlines() if "#" in line]
+    assert len(marked) == 1 and "to check by ear: moved +" in marked[0]
+    assert "1 boundaries marked" in result.output
+    assert "to check by ear" not in result.output.split("marked")[0]
+
+
 def test_plan_refine_refuses_to_overwrite_the_original_without_force(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

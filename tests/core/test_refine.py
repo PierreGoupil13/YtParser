@@ -3,7 +3,7 @@ import pytest
 
 from ytparser.core.loudness import LoudnessCurve
 from ytparser.core.models import Track, Tracklist
-from ytparser.core.refine import refine_boundary, refine_tracklist
+from ytparser.core.refine import Refinement, refine_boundary, refine_tracklist
 
 WINDOW = 0.05
 
@@ -52,6 +52,38 @@ def test_slow_fade_out_ends_at_the_return_of_the_sound() -> None:
 
     assert method == "silence"
     assert refined == pytest.approx(50 + 10 + 4, abs=0.8)
+
+
+def test_a_gap_far_from_the_timestamp_is_found_with_the_default_radius() -> None:
+    # Timestamp 25 s trop tôt : bien au-delà des anciens 12 s de recherche
+    refined, method = refine_boundary(_gap_curve(), [], moment=81.0)
+
+    assert method == "silence"
+    assert refined == pytest.approx(106.0, abs=0.6)
+
+
+def test_a_close_gap_beats_a_much_farther_deeper_one() -> None:
+    # Creux net à 100 s (-50 dB), creux 10 dB plus profond à 125 s (-60 dB)
+    curve = _curve([(100, -20), (3, -50), (22, -20), (3, -60), (72, -20)])
+
+    refined, _ = refine_boundary(curve, [], moment=98.0)
+
+    assert refined == pytest.approx(103.0, abs=0.6)
+
+
+def test_a_much_deeper_gap_still_wins_when_the_close_one_is_shallow() -> None:
+    # Creux léger à 100 s (-35 dB), creux franc à 120 s (-90 dB)
+    curve = _curve([(100, -20), (3, -35), (17, -20), (3, -90), (77, -20)])
+
+    refined, _ = refine_boundary(curve, [], moment=98.0)
+
+    assert refined == pytest.approx(123.0, abs=0.6)
+
+
+def test_refinement_is_flagged_for_review_whenever_it_moved() -> None:
+    assert "+15.0s" in Refinement(2, 100.0, 115.0, "silence").review_reason
+    assert "-0.5s" in Refinement(2, 100.0, 99.5, "silence").review_reason
+    assert Refinement(2, 100.0, 100.0, "unchanged").review_reason is None
 
 
 def test_no_dip_falls_back_on_the_nearest_spectral_candidate() -> None:
