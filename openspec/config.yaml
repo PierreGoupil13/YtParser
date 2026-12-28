@@ -1,5 +1,6 @@
 schema: spec-driven
-
+context: |
+  Write all artifacts in French
 # Project context (optional)
 # Add only constraints that should guide OpenSpec artifacts and workflows.
 # Include constraints an agent cannot infer by reading the code.
