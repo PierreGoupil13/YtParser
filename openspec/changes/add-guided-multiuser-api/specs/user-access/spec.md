@@ -45,6 +45,31 @@ Au redémarrage du serveur, toutes les sessions MUST être invalidées, sans sup
 - **WHEN** un utilisateur présente après redémarrage un cookie émis avant celui-ci
 - **THEN** la session est refusée et l'utilisateur doit se reconnecter
 
+### Requirement: Cookie de session
+Le cookie de session MUST être `HttpOnly` et `SameSite=Strict`. Lorsque le serveur est servi en HTTPS, il MUST aussi être `Secure` et porter le préfixe `__Host-`. Le mode HTTP sans `Secure` est réservé à l'écoute locale ou sur l'adresse VPN définie par server-configuration.
+
+#### Scenario: Attributs du cookie
+- **WHEN** une connexion réussit
+- **THEN** le cookie émis n'est pas lisible par le JavaScript et n'est pas envoyé par un autre site
+
+### Requirement: Protection intersites
+Toute requête modifiante (POST, PUT, DELETE) MUST présenter un en-tête `Origin` égal à l'origine du serveur et un jeton anti-CSRF identique au cookie de jeton émis à la connexion ; sinon l'API MUST la refuser avec 403 sans effet. La connexion elle-même MUST vérifier `Origin`.
+
+#### Scenario: Origine étrangère
+- **WHEN** une requête modifiante présente une origine différente de celle du serveur
+- **THEN** l'API la refuse avec 403 et ne modifie rien
+
+#### Scenario: Jeton absent
+- **WHEN** une requête modifiante authentifiée ne transmet pas le jeton anti-CSRF attendu
+- **THEN** l'API la refuse avec 403 et ne modifie rien
+
+### Requirement: Adresse du client
+L'adresse utilisée pour le blocage des connexions MUST être l'adresse de connexion directe, sauf si celle-ci figure dans la liste des proxys de confiance ; dans ce cas seulement, l'adresse transmise par `X-Forwarded-For` SHALL être utilisée.
+
+#### Scenario: En-tête falsifié
+- **WHEN** un client non déclaré comme proxy envoie un `X-Forwarded-For` différent à chaque tentative
+- **THEN** ses échecs sont comptés sur son adresse directe et il est bloqué après cinq échecs
+
 ### Requirement: Blocage des connexions échouées
 Après cinq échecs de connexion depuis une même adresse réseau, l'API MUST bloquer les tentatives de connexion de cette adresse pendant cinq minutes, quels que soient les comptes visés, et indiquer le délai d'attente.
 
@@ -60,7 +85,7 @@ Une connexion réussie depuis une adresse ou la fin de son blocage MUST remettre
 - **THEN** cette adresse n'est plus bloquée par ce blocage
 
 ### Requirement: Modification personnelle du mot de passe
-Un utilisateur SHALL pouvoir remplacer son mot de passe en fournissant l'actuel et un nouveau d'au moins 24 caractères. Le changement réussi MUST invalider toutes ses sessions, y compris la session courante.
+Un utilisateur SHALL pouvoir remplacer son mot de passe en fournissant l'actuel et un nouveau respectant les règles de stockage des mots de passe de user-administration. Le changement réussi MUST invalider toutes ses sessions, y compris la session courante. À la connexion, le mot de passe saisi MUST être normalisé en NFKC avant vérification.
 
 #### Scenario: Mot de passe modifié
 - **WHEN** l'utilisateur fournit son mot de passe actuel et un nouveau mot de passe valide

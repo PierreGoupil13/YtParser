@@ -16,7 +16,7 @@ Voir la motivation dans `proposal.md`. Le cœur expose une `Tracklist` validée,
 
 - Implémenter le front Vue, un lecteur, la navigation dans les bibliothèques ou la gestion des pistes par l'API.
 - Définir un mode automatique sans validation, des paramètres avancés d'affinage ou une progression chiffrée.
-- Certifier un déploiement réseau avant décision sur le transport et l'origine du client.
+- Choisir les certificats et la terminaison HTTPS, reportés au déploiement.
 
 ## Decisions
 
@@ -28,7 +28,7 @@ Les contrats utilisent des identifiants opaques et des secondes numériques. Les
 
 ### Contrats HTTP candidats
 
-Les noms restent ajustables avant implémentation ; les effets sont spécifiés dans les six deltas.
+Les noms restent ajustables avant implémentation ; les effets sont spécifiés dans les six deltas. Toutes les routes sont servies sous le préfixe `/api`, sur la même origine que le futur client.
 
 | Méthode et route | Entrée | Réponse attendue |
 |---|---|---|
@@ -39,12 +39,13 @@ Les noms restent ajustables avant implémentation ; les effets sont spécifiés 
 | `POST /utilisateurs` ; `GET /utilisateurs` | Identifiant, mot de passe, rôle pour la création | Compte sans mot de passe ; liste réservée à l'administrateur |
 | `POST /utilisateurs/{id}/reinitialisation-mot-de-passe` | Nouveau mot de passe | Confirmation et invalidation des sessions du compte |
 | `DELETE /utilisateurs/{id}` | Aucune | Opération de suppression asynchrone, suivie par l'administrateur |
+| `GET /suppressions/{id}` | Aucune | Statut de suppression visible aux administrateurs actifs, sans accès aux données privées du compte visé |
 | `POST /plans` | URL, artiste par défaut facultatif, booléen d'affinage | 202 et identifiant d'opération |
-| `GET /plans/{id}` | Aucune | Vidéo, source, pistes, avertissements, informations d'affinage et état d'écoute |
-| `PUT /plans/{id}/pistes` | Tracklist complète corrigée | Tracklist validée ou erreur 422 ; la dernière version valide reste intacte |
+| `GET /plans/{id}` | Aucune | Révision, vidéo, source, pistes, avertissements, informations d'affinage et état d'écoute |
+| `PUT /plans/{id}/pistes` | Révision de base et tracklist complète corrigée | Tracklist validée et nouvelle révision, erreur 422 ou conflit 409 avec la version courante ; la dernière version valide reste intacte |
 | `POST /plans/{id}/audio` | Aucune | 202 et opération de préparation ou de nouvelle préparation |
 | `GET /plans/{id}/audio` | Éventuel en-tête `Range` | Audio privé, réponse partielle 206 pour une plage valide |
-| `POST /traitements` | Identifiant du plan, album et format | 202, identifiants du traitement et de l'opération |
+| `POST /traitements` | Identifiant et révision du plan, album et format | 202, identifiants du traitement et de l'opération ; 409 si la révision est périmée |
 | `GET /operations` ; `GET /operations/{id}` | Aucune | Historique personnel, statut, étape, résultat ou erreur |
 | `POST /operations/{id}/annulation` | Aucune | 202 pendant l'arrêt et le nettoyage ; conflit si trop tard |
 | `POST /traitements/{id}/relances` | Aucune | 202 et nouveaux identifiants ; refus si le nettoyage n'est pas terminé |
@@ -71,6 +72,7 @@ Exemple de plan consulté par son propriétaire :
 ```json
 {
   "id": "plan_456",
+  "revision": 3,
   "video": {"titre": "Ma compilation", "duree_secondes": 150.0},
   "source": "chapitres",
   "pistes": [
@@ -85,10 +87,10 @@ Exemple de plan consulté par son propriétaire :
 }
 ```
 
-Le corps de `PUT /plans/{id}/pistes` contient `pistes` avec tous les champs de chaque piste. Après une sauvegarde réussie, `POST /traitements` peut recevoir :
+Le corps de `PUT /plans/{id}/pistes` contient `revision` (révision de base) et `pistes` avec tous les champs de chaque piste. Après une sauvegarde réussie qui a produit la révision 4, `POST /traitements` peut recevoir :
 
 ```json
-{"plan_id": "plan_456", "album": "Ma compilation", "format": "m4a"}
+{"plan_id": "plan_456", "revision": 4, "album": "Ma compilation", "format": "m4a"}
 ```
 
 ```json
@@ -106,7 +108,7 @@ Le suivi `GET /operations/op_789` fournit l'identifiant, le type, le statut, l'�
 }
 ```
 
-`GET /traitements/trait_123/fichiers` expose les pistes sous `pistes` avec numéro, nom, titre, artiste et taille à la création, ainsi que l'état et l'expiration de `archive`. Le téléchargement de l'archive renvoie `application/zip` ; l'audio d'écoute prend en charge les plages d'octets. Une erreur de validation renvoie 422 avec le champ et un message ; une ressource d'autrui, 404 ; une archive expirée, 410 ; une connexion bloquée, 429 avec le délai restant. Les exemples sont des propositions de forme et ne décident pas le mécanisme de conflit reporté.
+`GET /traitements/trait_123/fichiers` expose les pistes sous `pistes` avec numéro, nom, titre, artiste et taille à la création, ainsi que l'état et l'expiration de `archive`. Le téléchargement de l'archive renvoie `application/zip` ; l'audio d'écoute prend en charge les plages d'octets. Une erreur de validation renvoie 422 avec le champ et un message ; une ressource d'autrui, 404 ; une archive expirée, 410 ; une connexion bloquée, 429 avec le délai restant ; une révision périmée, 409 avec la version courante.
 
 ### Plans, corrections et futur client
 
@@ -114,7 +116,7 @@ Conserver pour chaque plan l'URL, la source, les métadonnées, les bornes initi
 
 Le futur client enregistre automatiquement les modifications valides, signale les saisies non enregistrées et désactive le lancement tant qu'elles sont invalides. Il affiche à la seconde sans arrondir les bornes inchangées ; une frontière intermédiaire modifiée lie fin précédente et début suivant. Il pourra comparer et restaurer l'origine, sélectionner une frontière pour lancer la lecture cinq secondes avant, sans descendre avant zéro, et appliquer la position du lecteur. Si le navigateur refuse la lecture automatique, il l'indique et permet la lecture manuelle. Ces comportements sont des besoins du futur client, pas des tâches d'implémentation Vue de ce changement.
 
-La stratégie de conflits entre appareils est explicitement reportée : ne pas considérer un numéro de révision ni le dernier écrivain comme décision prise. La copie utilisée par un traitement est figée au lancement ; une relance utilise la copie du traitement initial.
+Les conflits entre appareils suivent un verrouillage optimiste : chaque plan porte une révision entière incrémentée à chaque sauvegarde valide. Une sauvegarde ou un lancement fondé sur une révision périmée reçoit 409 avec la version courante, sans rien modifier ni créer ; une sauvegarde invalide ne change pas la révision. La copie utilisée par un traitement est celle de la révision transmise, figée au lancement ; une relance utilise la copie du traitement initial, sans contrôle de révision.
 
 ### Opérations, publication et nettoyage
 
@@ -122,29 +124,35 @@ Une file et un exécuteur séparés des requêtes HTTP maintiennent des états `
 
 Préparer les pistes et le ZIP dans des emplacements temporaires privés avant publication. Réserver les destinations et vérifier les conflits sans écrasement ; journaliser les fichiers réellement créés afin de pouvoir les retirer en cas d'échec ou d'annulation. Les fichiers préexistants, d'autres traitements ou d'autres utilisateurs ne doivent jamais être supprimés. Les volumes peuvent différer : ne pas supposer qu'un déplacement de plusieurs fichiers est atomique. Un nettoyage incomplet est persistant et visible ; il interdit les relances conflictuelles et nécessite une reprise ou intervention explicite. Prévoir la récupération après interruption du serveur.
 
+Utiliser des liens physiques sur chaque volume, vérifiés au chargement de
+la configuration. Copier d'abord les pistes sur le volume de la bibliothèque,
+puis créer chaque lien final sans remplacer de fichier. Ce lien permet aussi
+de comparer l'identité de la piste avec sa copie de préparation lors d'une
+reprise. Les systèmes de fichiers sans liens physiques sont hors périmètre.
+
 L'archive est une copie figée, même si les pistes sont modifiées extérieurement. L'audio d'écoute est indépendant et n'est pas réutilisé comme source de traitement dans cette itération. Un fichier expiré est inaccessible avant même sa suppression physique ; une suppression échouée est signalée.
 
 ### Comptes, sessions et stockage
 
-Proposition de persistance locale transactionnelle pour comptes, plans, instantanés, opérations, échéances et journal de publication ; SQLite est une option adaptée à un premier serveur, à confirmer avec les besoins de déploiement. Les médias restent sur le système de fichiers. Les identifiants utilisateurs stables déterminent les sous-dossiers ; les pistes d'un compte supprimé restent orphelines sur disque et ne sont pas attribuées à un nouveau compte.
+Proposition de persistance locale transactionnelle pour comptes, plans, instantanés, opérations, échéances et journal de publication ; SQLite est une option adaptée à un premier serveur, à confirmer avec les besoins de déploiement. Les médias restent sur le système de fichiers. Le sous-dossier de bibliothèque porte le nom d'utilisateur, qui doit donc être un nom de dossier sûr et unique sans tenir compte de la casse ; la création d'un compte est refusée si ce dossier existe déjà. Les pistes d'un compte supprimé restent orphelines sur disque, ne sont jamais attribuées à un nouveau compte, et une commande serveur liste les dossiers sans compte pour une gestion manuelle.
 
-Utiliser une bibliothèque reconnue de hachage de mots de passe et des cookies de session protégés, sans secrets dans les réponses ni journaux. Les sessions sont invalidées au redémarrage, à la réinitialisation du mot de passe et, toutes, au changement personnel. Les tentatives échouées sont comptées par adresse ; après cinq échecs, bloquer cinq minutes, puis remettre le compteur à zéro. Un proxy éventuel ne doit transmettre l'adresse du client que s'il est explicitement de confiance.
+Utiliser une bibliothèque reconnue de hachage de mots de passe, sans secrets dans les réponses ni journaux. Les mots de passe sont normalisés en NFKC ; un nouveau mot de passe compte de 24 à 128 caractères après normalisation, sans espace en début ni en fin et sans règle de composition. Les sessions sont invalidées au redémarrage, à la réinitialisation du mot de passe et, toutes, au changement personnel. Le dernier administrateur ne peut pas être supprimé ; un administrateur peut supprimer son propre compte s'il n'est pas le dernier.
 
-`.env` configure `LIBRARY_ROOT`, `ARCHIVE_ROOT`, `ARCHIVE_TTL_DAYS=7` et `SESSION_TTL_HOURS=168`. Vérifier les racines et les valeurs au démarrage, sans modifier `user-config`. L'expiration d'un ZIP est recalculée après redémarrage à partir de sa date de création et de la durée active ; celle de l'écoute est fixée à 24 heures.
+Le cookie de session est `HttpOnly` et `SameSite=Strict` ; avec HTTPS, il est aussi `Secure` et préfixé `__Host-`. Toute requête modifiante doit présenter un en-tête `Origin` égal à l'origine du serveur et un jeton anti-CSRF (double cookie lisible par le client, recopié dans un en-tête). Les tentatives échouées sont comptées par adresse ; après cinq échecs, bloquer cinq minutes, puis remettre le compteur à zéro. `X-Forwarded-For` n'est lu que si la connexion provient d'une adresse de `TRUSTED_PROXIES`, liste vide par défaut.
 
-### Décisions explicitement reportées
+L'accès se fait par le VPN du homelab. Tant que HTTPS n'est pas configuré, le serveur n'écoute en HTTP que sur 127.0.0.1 ou sur l'adresse VPN déclarée, jamais sur toutes les interfaces.
 
-Ces choix ont été laissés ouverts par l'utilisateur : ils doivent être tranchés avant l'implémentation des parties concernées, sans les résoudre implicitement par les exemples ci-dessus.
+`.env` configure `LIBRARY_ROOT`, `ARCHIVE_ROOT`, `ARCHIVE_TTL_DAYS=7`, `SESSION_TTL_HOURS=168`, `TRUSTED_PROXIES` et l'adresse d'écoute ; une variable d'environnement l'emporte sur `.env`, qui l'emporte sur la valeur par défaut. Vérifier les racines et les valeurs au démarrage, sans modifier `user-config`. L'expiration d'un ZIP est recalculée après redémarrage à partir de sa date de création et de la durée active ; celle de l'écoute est fixée à 24 heures.
 
-- Transport HTTPS, certificat, origine commune ou séparée, cookies, protections intersites et éventuel proxy de confiance : bloquent la validation d'un accès réseau sécurisé. HTTP sans protection ne garantit pas la confidentialité des mots de passe et sessions.
-- Conflits de modification simultanée d'un plan et éventuelle révision transmise au lancement.
-- Règles de composition des mots de passe autres que la longueur minimale de 24 caractères.
+### Décisions prises et points reportés
 
-La politique de suppression du dernier administrateur, la priorité entre variables d'environnement et `.env`, ainsi que la gestion opérationnelle des bibliothèques orphelines nécessitent également une décision avant les tâches concernées.
+Les décisions 1.1 à 1.4 (transport par VPN, même origine, cookies, protection intersites, proxys de confiance, verrouillage optimiste, règles des mots de passe, dernier administrateur, priorité de configuration, bibliothèques orphelines) sont consignées avec leurs compromis dans `docs/decisions.md` et reprises ci-dessus.
+
+Restent reportés au déploiement : le choix des certificats et de la terminaison HTTPS, qui conditionne l'attribut `Secure` et le préfixe `__Host-` hors développement, et la vérification d'une éventuelle traduction d'adresses par le VPN, qui ferait partager le blocage des connexions entre appareils.
 
 ## Risks / Trade-offs
 
-- [Réseau non chiffré] → Reporter tout déploiement considéré sécurisé jusqu'au choix du transport et de la gestion des certificats ; ne pas présenter une session seule comme protection du trafic.
+- [Réseau non chiffré] → Accès par VPN ; sans HTTPS, écoute limitée à 127.0.0.1 ou à l'adresse VPN pour qu'aucun client du réseau local hors VPN n'envoie d'identifiants en clair ; ne pas présenter une session seule comme protection du trafic.
 - [Publication interrompue ou multi-volume] → Journaliser les cibles propres au traitement, vérifier les conflits et tester la reprise et le nettoyage après redémarrage.
 - [Conflit entre appareils ou annulation tardive] → Décider explicitement la concurrence des plans et synchroniser les transitions d'opération et la publication.
 - [Espace disque et données expirées] → Stockage distinct, échéances contrôlées avant lecture, nettoyage périodique signalant les erreurs et tests de reprise.
@@ -155,6 +163,6 @@ La politique de suppression du dernier administrateur, la priorité entre variab
 ## Migration Plan
 
 1. Conserver les commandes et tests CLI existants ; extraire progressivement les services réutilisés.
-2. Introduire persistance, configuration, racines et premier administrateur par commande interactive ; ne pas exposer l'API sur le réseau tant que la protection du transport n'est pas décidée.
+2. Introduire persistance, configuration, racines et premier administrateur par commande interactive ; n'exposer l'API qu'en local ou sur l'adresse VPN, conformément à la décision 1.1.
 3. Vérifier les scénarios API isolés, l'annulation, la reprise et les accès privés avant ouverture réseau.
 4. En cas de retour arrière, arrêter l'API et conserver les bibliothèques existantes ; ne pas supprimer automatiquement les données ni toucher à la CLI.

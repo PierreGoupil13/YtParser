@@ -70,6 +70,17 @@ L'API MUST conserver les secondes fractionnaires des bornes non modifiées et le
 - **WHEN** une piste commençant à 65,123 secondes reçoit seulement un nouveau titre
 - **THEN** son début enregistré reste 65,123 secondes
 
+### Requirement: Révision et conflits
+Chaque plan SHALL porter une révision entière, exposée à la consultation et incrémentée à chaque sauvegarde valide. Une sauvegarde MUST transmettre la révision sur laquelle elle s'appuie ; si elle n'est pas la révision courante, l'API MUST répondre 409 avec la version courante sans rien modifier. Une sauvegarde invalide MUST NOT changer la révision.
+
+#### Scenario: Deux appareils
+- **WHEN** deux appareils sauvegardent successivement des corrections fondées sur la même révision
+- **THEN** la première est acceptée et la seconde reçoit 409 avec la version enregistrée par la première
+
+#### Scenario: Sauvegarde invalide
+- **WHEN** une sauvegarde fondée sur la révision courante est refusée pour validation
+- **THEN** la révision et la tracklist enregistrées restent inchangées
+
 ### Requirement: Plan personnel consultable
 Un utilisateur SHALL pouvoir relire et modifier ses plans, y compris pendant un traitement fondé sur une copie antérieure. Un utilisateur différent MUST recevoir une réponse qui ne révèle pas l'existence du plan.
 

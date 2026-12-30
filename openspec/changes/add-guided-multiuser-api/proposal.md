@@ -33,5 +33,5 @@ Aucune : les exigences des capacités CLI existantes restent inchangées. L'API 
 - Nouvelles interfaces HTTP et orchestration partagée avec les adaptateurs et le cœur existants ; les sorties console ne constituent pas le contrat API.
 - Persistance des comptes, plans et opérations ; stockage temporaire privé et bibliothèque par utilisateur.
 - Nouvelles dépendances à choisir et verrouiller pour le serveur, la persistance et l'authentification ; FFmpeg et yt-dlp restent isolés derrière leurs adaptateurs.
-- Les choix HTTPS, certificat et origine du front restent ouverts et bloquent la validation d'un déploiement réseau sécurisé. La gestion des corrections simultanées et les règles de composition des mots de passe restent également à décider.
+- Les décisions de transport (VPN, même origine), de cookies et protection intersites, de concurrence (révision et 409), de mots de passe et d'administration sont consignées dans `docs/decisions.md`. Seuls les certificats et la terminaison HTTPS restent à choisir au déploiement.
 - Hors périmètre : développement du front Vue, exploration de bibliothèque, suppression des pistes depuis l'API, ajout ou suppression de pistes dans l'éditeur et mode de traitement automatique sans validation.

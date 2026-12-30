@@ -7,11 +7,15 @@ Permettre à chaque utilisateur de traiter un plan validé, suivre ses opératio
 ## ADDED Requirements
 
 ### Requirement: Lancement d'un traitement
-L'API SHALL accepter un plan personnel sauvegardé, un album et un format de sortie, valider la demande et créer immédiatement un identifiant de traitement et un identifiant d'opération. Le traitement MUST utiliser une copie figée de la tracklist et des paramètres.
+L'API SHALL accepter un plan personnel sauvegardé avec la révision affichée, un album et un format de sortie, valider la demande et créer immédiatement un identifiant de traitement et un identifiant d'opération. Le traitement MUST utiliser une copie figée de la tracklist de cette révision et des paramètres. Une révision périmée MUST être refusée avec 409, sans créer de traitement ni d'opération.
 
 #### Scenario: Correction après lancement
 - **WHEN** l'utilisateur lance un traitement puis modifie le plan
 - **THEN** le traitement utilise les pistes et paramètres figés au lancement
+
+#### Scenario: Lancement depuis une révision périmée
+- **WHEN** l'utilisateur lance un traitement avec une révision qui n'est plus la révision courante du plan
+- **THEN** l'API répond 409 et aucun traitement n'est créé
 
 ### Requirement: Export personnel sans écrasement
 Le traitement SHALL produire les pistes dans la bibliothèque personnelle du propriétaire en appliquant les règles de library-export. Il MUST refuser tout conflit avec un fichier existant sans l'écraser.

@@ -8,11 +8,16 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "argon2-cffi>=25.1.0",
+    "fastapi>=0.170.1",
     "matplotlib>=3.11.2",
     "mutagen>=1.48.1",
     "numpy>=2.5.5",
+    "python-dotenv>=1.2.5",
     "pyyaml>=6.0.3",
+    "sqlalchemy>=2.1.10",
     "typer>=0.27.2",
+    "uvicorn>=0.58.0",
     "yt-dlp>=2026.8.19",
 ]
 
@@ -36,6 +41,7 @@ select = ["E", "F", "I", "UP", "B"]
 
 [dependency-groups]
 dev = [
+    "httpx>=0.29.0",
     "pytest>=9.1.1",
     "ruff>=0.16.10",
 ]

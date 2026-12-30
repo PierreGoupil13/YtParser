@@ -231,6 +231,89 @@ morceaux) :
 - [ ] Interface de T-7.3 (option de `plan` ou commande séparée) et politique de
       réencodage : à trancher avant de coder T-7.3.
 
+## API guidée multi-utilisateur (change `add-guided-multiuser-api`)
+
+### Décision 1.1 — Transport et protections réseau (2026-12-28, Pedro)
+
+| Sujet | Décision | Pourquoi | Compromis |
+|---|---|---|---|
+| Transport | Accès uniquement par le VPN du homelab | Tous les services sont déjà servis sur le réseau local et atteints par VPN ; surface d'attaque minimale | Chaque appareil doit être connecté au VPN |
+| HTTP avant certificats | HTTP autorisé sur l'adresse du VPN (risque accepté) | Le tunnel VPN chiffre le trafic entre l'appareil et le serveur | Un client du réseau local hors VPN enverrait mots de passe et cookies en clair : l'API doit écouter sur l'adresse de l'interface VPN (ou 127.0.0.1), jamais sur toutes les interfaces |
+| Certificats / HTTPS | Reportés au déploiement | Sans effet sur le code de l'API | Tant qu'ils manquent, l'attribut `Secure` du cookie ne peut pas être imposé hors 127.0.0.1 |
+| Mode développement | HTTP sur 127.0.0.1 avec cookie non `Secure` | Développer et tester sans certificat | Ce mode n'est pas une configuration de déploiement |
+| Origine du client | Même origine : client Vue et API sur le même hôte, API sous `/api`, sans CORS | Cookie envoyé naturellement, aucune origine tierce à autoriser | Le front devra être servi par le même hôte que l'API |
+| Cookie de session | `HttpOnly`, `Secure` dès que HTTPS est en place, `SameSite=Strict`, préfixe `__Host-` en HTTPS | Protection maximale contre le vol par script et l'envoi intersites | Après un lien externe, l'utilisateur apparaît déconnecté au premier chargement ; le préfixe `__Host-` exige HTTPS |
+| Protection intersites | `SameSite` + vérification de l'en-tête `Origin` sur toute requête modifiante + jeton anti-CSRF (double cookie recopié dans un en-tête) | Défense en profondeur | Le client doit lire le jeton et le renvoyer dans un en-tête à chaque requête modifiante |
+| Proxy de confiance | Liste explicite d'adresses de proxy, vide par défaut : `X-Forwarded-For` ignoré, adresse directe utilisée | Aucun proxy aujourd'hui ; un proxy futur s'ajoute par configuration sans modifier le code | Un proxy ajouté sans être déclaré ferait partager une même adresse à tous les clients |
+
+Vérification de la protection des identifiants : mots de passe et cookies ne
+circulent en clair que dans le tunnel VPN ou en local. La condition à respecter
+est d'écouter sur l'adresse VPN ou 127.0.0.1, jamais sur `0.0.0.0` ni sur
+l'adresse du réseau local, tant que HTTPS n'est pas configuré.
+
+Validation automatisée, sans ouverture réseau : écoute locale par défaut,
+refus des adresses non locales sans `VPN_HOST`, en-têtes d'origine et CSRF
+contrôlés, `X-Forwarded-For` ignoré pour les connexions directes non approuvées,
+et cookies `Secure` préfixés `__Host-` dans une simulation HTTPS.
+La présence effective d'une IP sur l'interface VPN, le filtrage par
+pare-feu, le NAT et la chaîne TLS ne sont pas vérifiables avec les tests
+locaux. Les contrôler sur le serveur cible avant de l'exposer.
+
+### Points restant ouverts
+
+- [ ] Choisir les certificats et la terminaison HTTPS au déploiement, puis activer
+      `Secure` et `__Host-` hors développement.
+- [ ] Vérifier si le VPN masque les adresses (NAT) : tous les appareils partageraient
+      alors une IP et le blocage après cinq échecs s'appliquerait à tous.
+- [ ] **À approfondir avec Pedro** : fonctionnement des cookies (`HttpOnly`, `Secure`,
+      `SameSite`, préfixe `__Host-`) et du jeton anti-CSRF, avant la tâche 4.8.
+
+### Décision 1.2 — Modifications simultanées d'un plan (2026-12-28, Pedro)
+
+| Sujet | Décision | Pourquoi | Compromis |
+|---|---|---|---|
+| Sauvegardes concurrentes | Verrouillage optimiste : chaque plan porte une `revision` entière incrémentée à chaque sauvegarde valide ; `PUT /plans/{id}/pistes` transmet la révision de base. Si elle n'est pas la révision courante : 409 avec la version actuelle, sans rien modifier | Aucune correction n'est perdue en silence entre deux appareils | Le client doit gérer le 409 (recharger, signaler « modifié ailleurs ») |
+| Lancement | `POST /traitements` transmet la révision affichée ; si elle est périmée : 409, aucun traitement créé. La copie figée est celle de cette révision | On traite exactement ce que l'utilisateur a vu en lançant | Un clic de plus dans le cas rare d'une édition sur deux appareils |
+
+Cas attendus :
+
+1. Sauvegarde avec la révision courante N : acceptée, le plan passe en N+1.
+2. Deux appareils partent de N : la première sauvegarde passe en N+1, la seconde reçoit 409 avec la version N+1 ; la version N+1 reste intacte.
+3. Sauvegarde invalide (422) : la révision ne change pas.
+4. Lancement avec la révision courante : accepté et copie figée de cette révision ; les sauvegardes ultérieures ne modifient pas le traitement.
+5. Lancement avec une révision périmée : 409, aucun traitement ni opération créés.
+6. Relance d'un traitement : elle utilise la copie figée initiale, sans contrôle de révision.
+
+### Décision 1.3 — Règles des mots de passe (2026-12-28, Pedro)
+
+| Sujet | Décision | Pourquoi | Compromis |
+|---|---|---|---|
+| Composition | Aucune règle de classes (majuscule, chiffre, symbole) | Recommandation NIST SP 800-63B : la longueur fait la robustesse ; les classes poussent vers des motifs prévisibles | Aucun |
+| Caractères | Tout Unicode, normalisé en NFKC avant validation et hachage | Phrases de passe avec accents ; un même mot de passe saisi sur iPhone ou PC donne le même hachage | Les rares caractères de compatibilité (`²`, ligatures) sont ramenés à leur forme simple |
+| Longueur | De 24 à 128 caractères, comptés après normalisation | Le maximum borne le coût du hachage (déni de service) | Phrases de plus de 128 caractères refusées |
+| Espaces | Refuser un mot de passe commençant ou finissant par un espace | Évite les erreurs de copier-coller invisibles | Écart assumé avec le NIST, qui conserve les espaces |
+| Identifiant | Pas de contrôle de présence de l'identifiant | Peu utile avec 24 caractères minimum | Aucun |
+
+Ces règles valent à la création, à la réinitialisation administrative et au
+changement personnel. À la connexion, le mot de passe saisi est normalisé en NFKC
+avant vérification, sans les contrôles de longueur, pour garder une erreur 401 générique.
+
+### Décision 1.4 — Administrateurs, configuration et bibliothèques orphelines (2026-12-28, Pedro)
+
+| Sujet | Décision | Pourquoi | Compromis |
+|---|---|---|---|
+| Dernier administrateur | Sa suppression est refusée (409) | Il reste toujours quelqu'un pour administrer les comptes | Il faut créer un autre administrateur avant de supprimer le dernier |
+| Auto-suppression | Un administrateur peut supprimer son propre compte s'il n'est pas le dernier | Simplicité | Ses sessions disparaissent avec le compte |
+| Priorité de configuration | Variables d'environnement > `.env` > valeurs par défaut | Convention courante (pydantic-settings, 12-factor) ; surcharge ponctuelle sans éditer le fichier | Une variable oubliée dans l'environnement masque le `.env` |
+| Sous-dossier par utilisateur | Nom d'utilisateur ; création refusée si `LIBRARY_ROOT/<nom>` existe déjà, y compris le dossier d'un compte supprimé | Dossiers lisibles dans Jellyfin, sans réattribution d'anciennes pistes | Un nom supprimé n'est pas réutilisable tant que son dossier existe ; l'identifiant doit être un nom de dossier sûr |
+| Bibliothèques orphelines | Laissées en place ; une commande serveur liste les dossiers sans compte | L'administrateur décide manuellement de leur devenir | Nettoyage manuel |
+
+Compatibilité avec les specs : aucune contradiction. Ces décisions ajoutent
+des précisions à reporter dans les deltas : refus du dernier administrateur
+(user-administration), priorité de l'environnement (server-configuration),
+contraintes de l'identifiant et refus d'un dossier existant (user-administration),
+commande de liste des orphelins (nouvelle tâche).
+
 ## Jalons suivants
 
 À compléter (Jalon 4 : tagging et organisation, etc.).

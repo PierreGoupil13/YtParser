@@ -10,9 +10,12 @@ from typing import Annotated, NoReturn
 import typer
 from yaml import YAMLError
 
+from ytparser.adapters.account_adapter import orphaned_libraries
 from ytparser.adapters.configadapter import load_config
 from ytparser.adapters.ffmpegadapter import cut_tracklist, probe_audio_codec
 from ytparser.adapters.libraryadapter import export_library
+from ytparser.adapters.persistence import Persistence
+from ytparser.adapters.server_config_adapter import load_server_config
 from ytparser.adapters.signaladapter import load_signal
 from ytparser.adapters.yamladapter import load_tracklist, save_tracklist
 from ytparser.adapters.ytdlpadapter import (
@@ -21,6 +24,12 @@ from ytparser.adapters.ytdlpadapter import (
     download_audio,
     fetch_video_info,
 )
+from ytparser.core.auth import (
+    IdentifierValidationError,
+    PasswordValidationError,
+    hash_password,
+    validate_identifier,
+)
 from ytparser.core.config import ConfigError, resolve_format
 from ytparser.core.download import OutputFormat
 from ytparser.core.loudness import rms_dbfs
@@ -28,6 +37,7 @@ from ytparser.core.models import Tracklist
 from ytparser.core.plan import build_tracklist, build_tracklist_from_cut_points
 from ytparser.core.profiles import OutputProfile, get_profile
 from ytparser.core.refine import DEFAULT_RADIUS, Refinement, refine_tracklist
+from ytparser.core.server_config import ServerConfigError
 from ytparser.core.silence import cut_points, detect_silences
 from ytparser.core.sources import NoTimestampsError, SourceSelection, select_source
 from ytparser.core.spectralchange import find_candidates, spectral_change
@@ -61,6 +71,105 @@ def main() -> None:
 def hello() -> None:
     """Check that the CLI is installed correctly."""
     typer.echo("Hello from YtParser!")
+
+
+@app.command("init-admin")
+def init_admin(
+    database: Annotated[
+        Path,
+        typer.Option(
+            "--database",
+            dir_okay=False,
+            help="SQLite database that receives the first administrator.",
+        ),
+    ] = Path("ytparser.sqlite"),
+) -> None:
+    """Create the first administrator interactively."""
+    persistence = Persistence(database.resolve())
+    if persistence.count_accounts() != 0:
+        persistence.close()
+        _fail("Un compte existe déjà ; utilisez l'API pour gérer les comptes.")
+
+    identifier = typer.prompt("Identifiant du premier administrateur")
+    password = typer.prompt(
+        "Mot de passe (24 à 128 caractères)",
+        hide_input=True,
+        confirmation_prompt=True,
+    )
+    try:
+        identifier = validate_identifier(identifier)
+        password_hash = hash_password(password)
+    except (IdentifierValidationError, PasswordValidationError) as error:
+        persistence.close()
+        _fail(str(error))
+
+    if persistence.get_account_by_identifier(identifier) is not None:
+        persistence.close()
+        _fail("Cet identifiant est déjà utilisé.")
+
+    account = persistence.create_account(
+        identifier=identifier,
+        role="admin",
+        password_hash=password_hash,
+    )
+    persistence.close()
+    typer.echo(f"Administrateur créé : {account.identifier}")
+
+
+@app.command("bibliotheques-orphelines")
+def list_orphaned_libraries(
+    library_root: Annotated[
+        Path, typer.Option("--library-root", exists=True, file_okay=False, readable=True)
+    ],
+    database: Annotated[
+        Path, typer.Option("--database", exists=True, dir_okay=False, readable=True)
+    ],
+) -> None:
+    """Lister les dossiers de bibliothèque qui n'ont plus de compte."""
+    persistence = Persistence(database.resolve())
+    try:
+        names = orphaned_libraries(persistence, library_root)
+    except OSError as error:
+        _fail(f"Impossible de lister les bibliothèques : {error}")
+    finally:
+        persistence.close()
+    for name in names:
+        typer.echo(name)
+
+
+@app.command("serve")
+def serve_api(
+    database: Annotated[Path, typer.Option("--database", dir_okay=False)] = Path("ytparser.sqlite"),
+    env_file: Annotated[Path, typer.Option("--env-file", dir_okay=False)] = Path(".env"),
+) -> None:
+    """Démarrer l'API en local ou sur l'adresse VPN déclarée."""
+    import uvicorn
+
+    from ytparser.adapters.api import create_app
+
+    try:
+        config = load_server_config(env_file)
+    except ServerConfigError as error:
+        _fail(str(error))
+    persistence = Persistence(database.resolve())
+    try:
+        server = create_app(
+            persistence,
+            config.library_root,
+            session_ttl_hours=config.session_ttl_hours,
+            trusted_proxies=config.trusted_proxies,
+            archive_root=config.archive_root,
+            archive_ttl_days=config.archive_ttl_days,
+        )
+        uvicorn.run(
+            server,
+            host=config.listen_host,
+            port=config.listen_port,
+            workers=1,
+            proxy_headers=False,
+        )
+    finally:
+        persistence.close()
 
 
 @app.command()
